@@ -217,6 +217,10 @@ impl AgentProcess {
         env_remove: &[&str],
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<AgentProcess, String> {
+        // Only this crate's own tests, which start stand-in agents, get past here (OFFLINE.md).
+        if !cfg!(test) {
+            return Err(solidcraft_engine::offline::NO_AGENTS.into());
+        }
         let Some((program, args)) = argv.split_first() else { return Err("no agent command".into()) };
         let mut cmd = super::discover::command_for(std::path::Path::new(program));
         cmd.args(args).current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());

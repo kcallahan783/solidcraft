@@ -545,6 +545,10 @@ impl NavBridge {
     pub fn start(ctx: &Context) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (worker_ctx, worker_state) = (ctx.clone(), Arc::clone(&shared));
+        // The offline edition opens no socket, loopback included (OFFLINE.md).
+        if solidcraft_engine::offline::HANDOFF_BLOCKED {
+            return Self { shared, last_frame: None, travelling: false, reported: Reported::default() };
+        }
         if let Err(error) = std::thread::Builder::new().name("solidcraft-nav-bridge".into()).spawn(move || reader(worker_ctx, worker_state)) {
             log::warn!("navigation bridge: reader could not start: {error}");
         }

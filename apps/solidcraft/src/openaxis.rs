@@ -106,6 +106,10 @@ pub struct OpenAxis {
 impl OpenAxis {
     /// Starts the reader thread, which connects only while the setting is on.
     pub fn start(ctx: &Context) -> Self {
+        // The offline edition opens no socket, loopback included (OFFLINE.md).
+        if solidcraft_engine::offline::HANDOFF_BLOCKED {
+            return Self { shared: Arc::default(), stop: Arc::default(), thread: None, last_frame: None };
+        }
         Self::start_on(ctx, PORT)
     }
 

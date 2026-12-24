@@ -43,6 +43,13 @@ pub mod paste;
 mod pills;
 #[cfg(not(target_arch = "wasm32"))]
 mod process;
+
+/// Why this build starts no agent program; `None` when one could be started. It tries to start one,
+/// so the answer is the launcher's own (OFFLINE.md).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn agent_start_refused() -> Option<String> {
+    process::AgentProcess::spawn(&["true".to_string()], &std::env::temp_dir(), &[], || {}).err()
+}
 mod select_all;
 pub mod settings;
 pub mod summary;

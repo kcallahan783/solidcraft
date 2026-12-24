@@ -351,6 +351,9 @@ fn probe(program: &Path, limit: Duration) -> Probe {
 }
 
 fn probe_command(program: &Path, mut cmd: Command, limit: Duration) -> Probe {
+    if !cfg!(test) {
+        return Probe { problem: Some(solidcraft_engine::offline::NO_AGENTS.into()), ..Probe::default() };
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

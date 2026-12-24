@@ -1226,6 +1226,7 @@ impl Slicer {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn spawn(&self, args: Vec<String>) -> std::io::Result<()> {
+        crate::offline::refuse_handoff().map_err(std::io::Error::other)?;
         use std::process::{Command, Stdio};
         let program = self.command.first().ok_or_else(|| std::io::Error::other("no program to start"))?;
         let mut command = Command::new(program);
@@ -1362,6 +1363,9 @@ fn bus_list(program: &str, limit: std::time::Duration) -> Bus {
     {
         use std::io::Read;
         use std::process::Stdio;
+        if crate::offline::HANDOFF_BLOCKED {
+            return Bus::Unknown;
+        }
         let Ok(mut child) = std::process::Command::new(program)
             .args(["--user", "--no-legend", "--no-pager", "list"])
             .stdin(Stdio::null())

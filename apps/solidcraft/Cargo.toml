@@ -8,7 +8,7 @@ publish = false
 default-run = "solidcraft"
 
 [features]
-default = ["raytrace-cpu", "bundled-render-library", "profile", "usage-stats", "mesh-convert", "cadir", "solidcore"]
+default = ["raytrace-cpu", "bundled-render-library", "profile", "mesh-convert", "cadir", "solidcore"]
 # solidcore, the kernel we ship (crates/kernel's `solidcore`); off in the kernel stub build
 # (`cargo xtask kernel-stub`, docs/design/kernel-layer.md §3).
 solidcore = ["solidcraft-cli/solidcore", "solidcraft-engine/solidcore", "solidcraft-engine-app/solidcore"]
@@ -83,7 +83,7 @@ solidcraft-theme = { workspace = true }
 solidcraft-space-mouse = { workspace = true }
 # "clipboard" is not a default here: eframe 0.37 builds egui-winit without it, and then every
 # Copy and Paste on the desktop silently does nothing (see src/clipboard_tests.rs).
-eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "wayland", "x11", "links", "clipboard"] }
+eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "wayland", "x11", "clipboard"] }
 egui = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -93,12 +93,6 @@ rfd = { workspace = true }
 ron = { workspace = true }
 # Waits for wgpu's adapter list when choosing the graphics backend before the window opens.
 pollster = { workspace = true }
-# The update check (docs/updates.md): HTTPS with rustls, certificates from the operating system.
-ureq = { workspace = true, default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
-rustls = { workspace = true, default-features = false, features = ["ring", "std", "tls12", "logging"] }
-# API keys of the agent chat's API agents (docs/agent-chat.md) live in the system keychain:
-# Keychain on macOS, Credential Manager on Windows, the Secret Service (pure-Rust D-Bus) elsewhere.
-keyring = { workspace = true, default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 
 # Opening a design while SolidCraft runs hands it to that window (src/single_instance.rs): a Unix
 # domain socket on Linux and macOS, a named pipe on Windows, both local to the user.

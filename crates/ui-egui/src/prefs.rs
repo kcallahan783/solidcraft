@@ -2824,11 +2824,15 @@ pub(crate) fn sync_surface_analysis(app: &mut SolveApp) {
     }
 }
 
+/// Files on other computers are refused in a shipped program; this crate's own tests check the setting.
+const AWAY_BLOCKED: bool = !cfg!(test);
+
 /// The network locations the files a design names may be on follow the preferences.
 pub fn apply_network(p: &Prefs) {
     solidcraft_engine::io::vfs::set_network_policy(solidcraft_engine::io::vfs::NetworkPolicy {
-        allow_all: p.network_locations,
-        hosts: p.network_hosts.clone(),
+        // The offline edition reaches no file server a design names, whatever the preferences say.
+        allow_all: p.network_locations && !AWAY_BLOCKED,
+        hosts: if AWAY_BLOCKED { Vec::new() } else { p.network_hosts.clone() },
     });
 }
 

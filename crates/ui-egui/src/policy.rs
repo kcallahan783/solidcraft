@@ -692,7 +692,7 @@ impl Policy {
 
     /// The administrator's update feed; None: update checks ask GitHub.
     pub fn update_feed_url(&self) -> Option<&str> {
-        self.mandatory.update_feed_url.as_deref()
+        self.mandatory.update_feed_url.as_deref().filter(|_| self.mandatory.check_for_updates() != Some(false))
     }
 
     /// "Managed by {name}", or "Managed by your organization" without a name; None when unmanaged.
@@ -1000,11 +1000,27 @@ pub fn usage_statistics_allowed(app: &SolveApp) -> bool {
     app.policy.mandatory.usage_statistics != Some(false)
 }
 
+/// The offline edition's own mandatory values (OFFLINE.md): every online feature is off and its
+/// control is locked, whatever the saved preferences, an imported profile or the computer's policy say.
+#[cfg(not(target_arch = "wasm32"))]
+fn offline() -> Policy {
+    Policy::from_json(
+        r#"{
+            "OrganizationName": "the offline edition",
+            "AgentControl": 0, "AiFeatures": 0, "AiToolbarButton": 0, "ConnectAiApps": 0,
+            "CheckForUpdates": 0, "UsageStatistics": 0,
+            "AllowEasyPrint": 0, "AllowProblemReports": 0,
+            "ShowDiscordButton": 0, "ShowDonateButton": 0
+        }"#,
+    )
+}
+
 /// This computer's policy. The host reads it once at start; tests and the web app keep the default.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load() -> Policy {
     let file = std::env::var_os(FILE_ENV).and_then(|path| json_file(std::path::Path::new(&path)));
-    system().or(file.unwrap_or_default())
+    // The built-in layer comes first: it wins over the computer's policy, value by value.
+    offline().or(system().or(file.unwrap_or_default()))
 }
 
 /// The policy in the JSON file at `path`, at most [`MAX_FILE`] of it; None when it can't be read.

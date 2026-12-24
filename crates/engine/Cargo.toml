@@ -181,10 +181,6 @@ craft-plugin-wasm = { workspace = true, optional = true }
 # demangle the names it holds.
 backtrace = { workspace = true }
 rustc-demangle = { workspace = true }
-# Shared GitHub fetches for plugin installation and desktop updates. `win-system-proxy` lets the
-# Windows build use the HKCU proxy settings without changing the environment-first behaviour.
-ureq = { workspace = true, default-features = false, features = ["rustls-no-provider", "platform-verifier", "win-system-proxy"] }
-rustls = { workspace = true, default-features = false, features = ["ring", "std", "tls12", "logging"] }
 
 [target.'cfg(any(target_arch = "x86_64", target_arch = "aarch64"))'.dev-dependencies]
 craft-plugin-wasm = { workspace = true, features = ["test-support"] }

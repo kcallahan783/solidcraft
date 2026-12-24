@@ -115,14 +115,14 @@ source "$0" "$1"
 
 
 class BundlePermissions(unittest.TestCase):
-    def test_hosted_ai_can_connect_and_store_api_keys(self):
+    def test_offline_edition_asks_for_no_network_or_keyring(self):
         manifest = ROOT / "packaging/linux/flatpak/io.tangencylabs.solidcraft.bundle.yml"
         finish_args = manifest.read_text().split("finish-args:\n", 1)[1].split("\nmodules:", 1)[0]
         permissions = {line.strip()[2:] for line in finish_args.splitlines()
                        if line.strip().startswith("- ")}
         for permission in ("--share=network", "--talk-name=org.freedesktop.secrets"):
             with self.subTest(permission=permission):
-                self.assertIn(permission, permissions)
+                self.assertNotIn(permission, permissions)
 
 
 class SnapStartup(unittest.TestCase):

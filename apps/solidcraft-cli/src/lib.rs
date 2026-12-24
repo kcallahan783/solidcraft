@@ -522,6 +522,9 @@ pub fn run() -> ExitCode {
 
 /// The command `args` names, run once (main's dispatch).
 fn run_command(args: &[String]) -> Result<(), String> {
+    if !args.get(1..).is_some_and(wants_help) {
+        refuse_online(args)?;
+    }
     match args.first().map(String::as_str) {
         // Asked-for help is not an error: the command's usage on stdout, exit 0. It is read
         // before the command runs, so `--help` never starts a run (a fuzz run, a server).
@@ -588,6 +591,16 @@ fn run_command(args: &[String]) -> Result<(), String> {
         }
         _ => Err(usage()),
     }
+}
+
+/// Refuse what serves or drives an agent or another window (OFFLINE.md): `mcp`, `bench-assistant`
+/// and any command's `--connect`. Checked before anything listens, connects or reads a file.
+pub fn refuse_online(args: &[String]) -> Result<(), String> {
+    let bridge = matches!(args.first().map(String::as_str), Some("mcp" | "bench-assistant"));
+    if bridge || args.iter().any(|a| a == "--connect" || a.starts_with("--connect=")) {
+        return Err(solidcraft_engine::offline::NO_AGENTS.into());
+    }
+    Ok(())
 }
 
 /// Take `--max-file-size SIZE` (or `--max-file-size=SIZE`), which any command takes, out of the

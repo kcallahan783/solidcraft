@@ -332,6 +332,7 @@ fn record_exit(pid: u32, status: std::io::Result<std::process::ExitStatus>) {
 /// [`take_exit`] can say how it ended; nothing here waits for it.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn launch(app: &Resolved, file: &Path, design: &str, format: &str) -> Result<u32, String> {
+    crate::offline::refuse_handoff()?;
     use std::process::{Command, Stdio};
     let argv = argv(app, file, design, format)?;
     let (program, args) = argv.split_first().ok_or_else(|| "no program to start".to_string())?;

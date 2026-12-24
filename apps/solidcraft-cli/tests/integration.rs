@@ -29,18 +29,10 @@ mod kernel_switch;
 mod kill_mid_save;
 #[path = "main_stack.rs"]
 mod main_stack;
-#[path = "mcp_compact.rs"]
-mod mcp_compact;
-#[path = "mcp_connect.rs"]
-mod mcp_connect;
-#[path = "mcp_http.rs"]
-mod mcp_http;
-#[path = "mcp_param_check.rs"]
-mod mcp_param_check;
-#[path = "mcp_render_host.rs"]
-mod mcp_render_host;
 #[path = "model_cache.rs"]
 mod model_cache;
+#[path = "offline.rs"]
+mod offline;
 #[path = "oracle_cases.rs"]
 mod oracle_cases;
 #[path = "plugin_tools.rs"]

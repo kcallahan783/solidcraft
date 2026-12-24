@@ -51,7 +51,6 @@ mod native_titlebar_macos;
 mod nav_bridge;
 #[cfg(target_os = "macos")]
 mod open_documents;
-mod open_with;
 mod openaxis;
 mod own_runner;
 mod settings_file;
@@ -706,7 +705,9 @@ impl App {
         // Restart only after eframe has flushed settings. Graphics restarts also reopen
         // the saved designs collected by the normal quit flow.
         let graphics_restart = solidcraft_ui_egui::update::take_graphics_restart(&mut self.solve);
-        if let Some((program, args)) = solidcraft_ui_egui::update::take_launch(&mut self.solve) {
+        // The offline edition starts itself again and never an installer.
+        let launch = solidcraft_ui_egui::update::take_launch(&mut self.solve).filter(|_| graphics_restart);
+        if let Some((program, args)) = launch {
             let mut command = if graphics_restart {
                 graphics_restart_command(&program, &args, &self.solve.preferences.open_designs)
             } else {
@@ -1436,8 +1437,10 @@ fn services(cc: &eframe::CreationContext<'_>, native_window: Option<&winit::wind
         reduce_transparency: Some(desktop_transparency::cached(&cc.egui_ctx)),
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         reduce_transparency: None,
-        http_get: Some(std::sync::Arc::new(http_get)),
-        http_download: Some(std::sync::Arc::new(http_download)),
+        // The offline edition has no HTTP client, no keychain access and no hand-off to another
+        // program (OFFLINE.md): these stay empty whatever a preference or a profile asks for.
+        http_get: None,
+        http_download: None,
         // Already an installed app: only the browser build offers to install.
         install_app: None,
         persist_design: None,
@@ -1446,325 +1449,19 @@ fn services(cc: &eframe::CreationContext<'_>, native_window: Option<&winit::wind
         can_restore: None,
         restore_file: None,
         download_design: None,
-        easyprint_upload: Some(std::sync::Arc::new(easyprint_upload)),
+        easyprint_upload: None,
         browser_files: None,
-        agent_http: Some(std::sync::Arc::new(agent_http)),
-        agent_http_stream: Some(std::sync::Arc::new(agent_http_stream)),
-        secrets: Some(std::sync::Arc::new(Keychain("SolidCraft agent chat"))),
-        tickets_http: Some(std::sync::Arc::new(tickets_http)),
+        agent_http: None,
+        agent_http_stream: None,
+        secrets: None,
+        tickets_http: None,
         #[cfg(feature = "usage-stats")]
-        usage_http: Some(std::sync::Arc::new(usage_http)),
-        ticket_secrets: Some(std::sync::Arc::new(Keychain("SolidCraft tickets"))),
-        show_in_folder: Some(Box::new(|path| {
-            let folder = std::path::Path::new(path).parent().unwrap_or_else(|| std::path::Path::new("."));
-            let mut command = std::process::Command::new(if cfg!(target_os = "windows") {
-                "explorer"
-            } else if cfg!(target_os = "macos") {
-                "open"
-            } else {
-                "xdg-open"
-            });
-            command.arg(folder);
-            #[cfg(target_os = "windows")]
-            {
-                use std::os::windows::process::CommandExt;
-                command.creation_flags(0x08000000);
-            }
-            if let Ok(mut child) = command.spawn() {
-                // The folder is open either way; a reaper thread the system refuses must not crash the app.
-                let _ = std::thread::Builder::new().name("show in folder reaper".into()).spawn(move || {
-                    let _ = child.wait();
-                });
-            }
-        })),
-        open_path: Some(Box::new(open_with::open_with_default_app)),
+        usage_http: None,
+        ticket_secrets: None,
+        show_in_folder: None,
+        open_path: Some(Box::new(|_| solidcraft_engine::offline::refuse_handoff())),
         open_bytes: None,
-        workshop_get: Some(std::sync::Arc::new(workshop_get)),
-    }
-}
-
-/// HTTPS GET for the update check, using the engine's shared GitHub client.
-fn http_get(url: &str) -> Result<Vec<u8>, solidcraft_ui_egui::update::FetchError> {
-    solidcraft_engine::plugin::github_http::get(url)
-}
-
-/// HTTPS download of an update package, using the engine's shared GitHub client.
-fn http_download(url: &str, to: &std::path::Path, progress: &dyn Fn(u64, Option<u64>) -> bool) -> Result<(), solidcraft_ui_egui::update::FetchError> {
-    solidcraft_engine::plugin::github_http::download(url, to, progress)
-}
-
-/// HTTPS GET for Workshop links (docs/workshop-links.md): workshop.solidcraft.io only, no
-/// redirects, certificates from the operating system, a 30 s limit, at most 32 MB, and the
-/// response's signature headers, which the index is checked against.
-fn workshop_get(url: &str) -> Result<solidcraft_ui_egui::workshop::Signed, String> {
-    use std::time::Duration;
-    let host = solidcraft_ui_egui::workshop::index::HOST;
-    if !url.strip_prefix("https://").and_then(|rest| rest.strip_prefix(host)).is_some_and(|path| path.starts_with('/')) {
-        return Err(format!("only {host} is asked"));
-    }
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
-        .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .https_only(true)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .user_agent("SolidCraft")
-        .max_redirects(0)
-        .build()
-        .into();
-    let mut response = agent.get(url).header("Accept", "application/json").call().map_err(|e| e.to_string())?;
-    let status = response.status().as_u16();
-    if status != 200 {
-        return Err(format!("the Workshop answered HTTP {status}"));
-    }
-    let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
-    let (signature, key_id) = (header("x-workshop-signature"), header("x-workshop-key-id"));
-    let body = response.body_mut().with_config().limit(32 << 20).read_to_vec().map_err(|e| e.to_string())?;
-    Ok(solidcraft_ui_egui::workshop::Signed { body, signature, key_id })
-}
-
-/// Shared `ureq` transport for the agent chat's API agents (OpenAI-compatible and
-/// Anthropic-compatible endpoints): plain HTTP allowed for localhost, no redirects (a key must
-/// not follow one elsewhere).
-fn agent_http_response(r: &solidcraft_ui_egui::agent_chat::backend::HttpRequest) -> Result<ureq::http::Response<ureq::Body>, String> {
-    use std::time::Duration;
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
-        .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(r.timeout_s.clamp(1, 3600))))
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .user_agent("SolidCraft")
-        .max_redirects(0)
-        .build()
-        .into();
-    if r.method == "POST" {
-        let mut req = agent.post(&r.url);
-        for (k, v) in &r.headers {
-            req = req.header(k, v);
-        }
-        req.send(r.body.as_deref().unwrap_or_default())
-    } else {
-        let mut req = agent.get(&r.url);
-        for (k, v) in &r.headers {
-            req = req.header(k, v);
-        }
-        req.call()
-    }
-    .map_err(|e| e.to_string())
-}
-
-/// HTTP for the agent chat's API agents (OpenAI-compatible endpoints, docs/agent-chat.md): to the
-/// URL the user configured, which may be plain HTTP on this computer (Ollama, LM Studio). No
-/// redirects (a key must not follow one elsewhere), at most 16 MB back.
-fn agent_http(r: &solidcraft_ui_egui::agent_chat::backend::HttpRequest) -> Result<(u16, Vec<u8>), String> {
-    let mut response = agent_http_response(r)?;
-    let status = response.status().as_u16();
-    let body = response.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| e.to_string())?;
-    Ok((status, body))
-}
-
-/// Streaming SSE HTTP for the agent chat's API agents: delivers lines to `on_line` as they arrive
-/// when the server answers `200` with `text/event-stream`, stopping immediately when `on_line`
-/// returns `false` (cancellation). Non-SSE or error responses fall back to reading the full body.
-fn agent_http_stream(
-    r: &solidcraft_ui_egui::agent_chat::backend::HttpRequest,
-    on_line: &mut dyn FnMut(&str) -> bool,
-) -> Result<solidcraft_ui_egui::agent_chat::backend::HttpStreamResponse, String> {
-    use solidcraft_ui_egui::agent_chat::backend::HttpStreamResponse;
-    use std::io::BufRead;
-    let mut response = agent_http_response(r)?;
-    let status = response.status().as_u16();
-    let content_type = response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    if status == 200 && content_type.to_ascii_lowercase().contains("text/event-stream") {
-        let reader = response.body_mut().with_config().limit(64 << 20).reader();
-        let mut lines = std::io::BufReader::new(reader);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match lines.read_line(&mut line) {
-                Ok(0) => break,
-                Ok(_) => {
-                    let trimmed = line.trim_end_matches(['\r', '\n']);
-                    if !on_line(trimmed) {
-                        break;
-                    }
-                }
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        Ok(HttpStreamResponse { status, content_type, streamed: true, body: Vec::new() })
-    } else {
-        let body = response.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| e.to_string())?;
-        Ok(HttpStreamResponse { status, content_type, streamed: false, body })
-    }
-}
-
-/// Open with EasyPrint: upload the model to Printables' import endpoint on a worker and answer on
-/// `done` with the address to open. Through [`agent_http`]: no redirects, a timeout, no cookies.
-fn easyprint_upload(name: &str, bytes: Vec<u8>, done: std::sync::mpsc::Sender<Result<String, String>>) {
-    use solidcraft_engine::easyprint;
-    let name = name.to_string();
-    let refused = done.clone();
-    let spawned = std::thread::Builder::new().name("easyprint upload".into()).spawn(move || {
-        let (content_type, body) = easyprint::multipart(&name, &bytes);
-        let request = solidcraft_ui_egui::agent_chat::backend::HttpRequest {
-            method: "POST",
-            url: easyprint::IMPORT_URL.into(),
-            headers: vec![("Content-Type".into(), content_type), ("Accept".into(), "application/json".into())],
-            body: Some(body),
-            timeout_s: 180,
-        };
-        let _ = done.send(agent_http(&request).and_then(|(status, body)| easyprint::parse_import_response(status, &body)));
-    });
-    // No thread to upload on: answer the failure now, or the upload would wait forever.
-    if let Err(e) = spawned {
-        let _ = refused.send(Err(e.to_string()));
-    }
-}
-
-/// Secrets in the system keychain: API keys (service "SolidCraft agent chat", one entry per
-/// agent) and the ticket server's sign-in (service "SolidCraft tickets").
-struct Keychain(&'static str);
-
-impl Keychain {
-    fn entry(&self, id: &str) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(self.0, id).map_err(keychain_error)
-    }
-}
-
-/// A missing Linux Secret Service is different from a locked wallet or a rejected key.
-/// Give the user a recovery step without changing the secure storage backend.
-fn keychain_message(detail: String, linux: bool) -> String {
-    if linux
-        && (detail.contains("org.freedesktop.DBus.Error.ServiceUnknown")
-            || detail.contains("org.freedesktop.DBus.Error.NameHasNoOwner")
-            || detail.contains("no secret service provider or dbus session found"))
-    {
-        format!(
-            "The Linux Secret Service is unavailable. Restore your desktop's D-Bus session. Start a Secret Service provider. On KDE Plasma, enable the Secret Service API in KWallet settings, then sign out and back in. Details: {detail}"
-        )
-    } else {
-        detail
-    }
-}
-
-fn keychain_error(error: keyring::Error) -> String {
-    keychain_message(error.to_string(), cfg!(target_os = "linux"))
-}
-
-#[cfg(test)]
-#[test]
-fn unavailable_linux_keyring_names_the_recovery_step() {
-    for error in [
-        "org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable",
-        "org.freedesktop.DBus.Error.NameHasNoOwner: no service owns the name",
-        "no secret service provider or dbus session found",
-    ] {
-        let message = keychain_message(error.into(), true);
-        assert!(message.contains("D-Bus session"));
-        assert!(message.contains("Start a Secret Service provider"));
-        assert!(message.contains("KWallet"));
-        assert!(message.ends_with(error));
-        assert_eq!(keychain_message(error.into(), false), error);
-    }
-    for error in ["wallet is locked", "permission denied", "other keyring failure"] {
-        assert_eq!(keychain_message(error.into(), true), error);
-    }
-}
-
-/// HTTP to the ticket server for problem reports (docs/problem-reports.md): on a worker thread, HTTPS
-/// only (a local test server aside), no redirects (the token must not follow one), at most 16 MB
-/// back. The answer comes on `done`.
-fn tickets_http(r: solidcraft_ui_egui::agent_chat::backend::HttpRequest, done: std::sync::mpsc::Sender<solidcraft_ui_egui::tickets::Reply>) {
-    let spawned = std::thread::Builder::new().name("tickets-http".into()).spawn(move || {
-        // HTTPS, or plain HTTP to this computer (a test server): the host compared exactly.
-        let reply = if solidcraft_ui_egui::tickets::api::allowed_url(&r.url) { tickets_call(&r) } else { Err("only HTTPS is allowed".into()) };
-        let _ = done.send(reply);
-    });
-    // Without a worker the sender is dropped with the closure: the report sees no answer and
-    // waits in the queue.
-    drop(spawned);
-}
-
-/// Sends a usage statistics request on a worker thread, to its endpoints only
-/// (`usage_stats::allowed_url`); anything else is refused. The answer comes on `done`.
-#[cfg(feature = "usage-stats")]
-fn usage_http(r: solidcraft_ui_egui::agent_chat::backend::HttpRequest, done: std::sync::mpsc::Sender<solidcraft_ui_egui::tickets::Reply>) {
-    let spawned = std::thread::Builder::new().name("usage-stats-http".into()).spawn(move || {
-        let reply =
-            if solidcraft_ui_egui::usage_stats::allowed_url(&r.url) { tickets_call(&r) } else { Err("not the usage statistics endpoint".into()) };
-        let _ = done.send(reply);
-    });
-    drop(spawned);
-}
-
-fn tickets_call(r: &solidcraft_ui_egui::agent_chat::backend::HttpRequest) -> Result<(u16, Vec<u8>), String> {
-    use std::time::Duration;
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
-        .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(r.timeout_s.clamp(1, 3600))))
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .user_agent(concat!("SolidCraft/", env!("CARGO_PKG_VERSION")))
-        .max_redirects(0)
-        .build()
-        .into();
-    let body = r.body.as_deref().unwrap_or_default();
-    macro_rules! with_headers {
-        ($req:expr) => {{
-            // Each call has its own agent, so a kept-alive connection is never used again. Asked
-            // to close, the server ends a reply that has no length by closing; otherwise the
-            // reply is read until the server gives up and the call ends on `timeout: global`
-            // (#17932).
-            let mut req = $req.header("Connection", "close");
-            for (k, v) in &r.headers {
-                req = req.header(k, v);
-            }
-            req
-        }};
-    }
-    let mut response = match r.method {
-        "GET" => with_headers!(agent.get(&r.url)).call(),
-        "POST" => with_headers!(agent.post(&r.url)).send(body),
-        "PUT" => with_headers!(agent.put(&r.url)).send(body),
-        "PATCH" => with_headers!(agent.patch(&r.url)).send(body),
-        "DELETE" => with_headers!(agent.delete(&r.url)).call(),
-        other => return Err(format!("unsupported method {other}")),
-    }
-    .map_err(|e| e.to_string())?;
-    let status = response.status().as_u16();
-    let body = response.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| e.to_string())?;
-    Ok((status, body))
-}
-
-impl solidcraft_ui_egui::agent_chat::backend::Secrets for Keychain {
-    fn get(&self, id: &str) -> Result<Option<String>, String> {
-        match self.entry(id)?.get_password() {
-            Ok(p) => Ok(Some(p)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(keychain_error(e)),
-        }
-    }
-    fn set(&self, id: &str, secret: &str) -> Result<(), String> {
-        self.entry(id)?.set_password(secret).map_err(keychain_error)
-    }
-    fn delete(&self, id: &str) -> Result<(), String> {
-        match self.entry(id)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(keychain_error(e)),
-        }
+        workshop_get: None,
     }
 }
 
@@ -2062,6 +1759,18 @@ pub fn run() -> eframe::Result {
     // The link is the one argument read then: whatever else the command line holds (text a
     // crafted link may have split into more arguments) is ignored, never taken as options or files.
     let open_url = startup::open_url_argument(std::env::args_os().skip(1));
+    // The offline edition refuses online entry points before anything starts, rather than opening
+    // a window that ignores them (OFFLINE.md).
+    if open_url.is_some() {
+        solidcraft_engine::note!("solidcraft: {}", solidcraft_engine::offline::NO_NETWORK);
+        std::process::exit(2);
+    }
+    if solidcraft_engine::geom::env::var("CONTROL_PORT").is_some_and(|port| !port.trim().is_empty())
+        || std::env::args_os().skip(1).any(|a| a == "--control" || a.to_string_lossy().starts_with("--control="))
+    {
+        solidcraft_engine::note!("solidcraft: {}", solidcraft_engine::offline::NO_AGENTS);
+        std::process::exit(2);
+    }
     let mut links: Vec<String> = open_url.clone().flatten().into_iter().collect();
     // A command line with an argument that isn't valid Unicode is ignored, as a plain launch: read
     // another way, a file name in it would be another file, opened and then saved over. Why is
@@ -3342,55 +3051,52 @@ mod backend_tests {
     }
 }
 
+/// The offline edition's promises, checked against the libraries as they ship: only this crate is
+/// built for tests here, so the blocks in the others are the ones a release has.
 #[cfg(test)]
-mod tickets_http_tests {
-    use super::tickets_call;
-    use solidcraft_ui_egui::agent_chat::backend::HttpRequest;
-    use std::io::{Read, Write};
+mod offline_tests {
+    use solidcraft_engine::offline;
 
-    /// A server that answers without a length and keeps the connection open unless the request
-    /// asked to close it: the reply ends only when the connection does (#17932).
     #[test]
-    fn a_ticket_reply_without_a_length_ends_without_waiting_for_the_timeout() {
-        let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:0") else { return };
-        let port = listener.local_addr().unwrap().port();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            // The whole request, body too: a connection closed with part of the request unread is
-            // reset, and the client then gets an error instead of the reply (os error 22 on macOS)
-            // whenever the body arrives after the headers were read.
-            let mut request = Vec::new();
-            let mut buf = [0u8; 4096];
-            let whole = |request: &[u8]| {
-                let Some(head) = request.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
-                let headers = String::from_utf8_lossy(&request[..head]).to_ascii_lowercase();
-                let length = headers.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok());
-                request.len() >= head + 4 + length.unwrap_or(0)
-            };
-            while !whole(&request) {
-                let n = stream.read(&mut buf).unwrap();
-                assert!(n > 0, "the request ended early");
-                request.extend_from_slice(&buf[..n]);
-            }
-            let reply = b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n\r\n{\"id\":\"up1\"}";
-            stream.write_all(reply).unwrap();
-            let close = String::from_utf8_lossy(&request).to_ascii_lowercase().contains("connection: close");
-            if !close {
-                std::thread::sleep(std::time::Duration::from_secs(5));
-            }
-        });
-        let request = HttpRequest {
-            method: "POST",
-            url: format!("http://127.0.0.1:{port}/api/uploads"),
-            headers: vec![("Content-Type".into(), "application/json".into())],
-            body: Some(b"{}".to_vec()),
-            timeout_s: 3,
-        };
-        let started = std::time::Instant::now();
-        let reply = tickets_call(&request);
-        assert_eq!(reply, Ok((201, br#"{"id":"up1"}"#.to_vec())), "after {:?}", started.elapsed());
-        assert!(started.elapsed() < std::time::Duration::from_secs(2), "the reply ended with the connection, not the timeout");
-        server.join().unwrap();
+    fn a_saved_opt_in_cannot_turn_an_online_feature_on() {
+        let policy = solidcraft_ui_egui::policy::load();
+        for pref in ["agent_control", "ai_features", "ai_toolbar_button", "connect_ai_apps", "check_updates", "usage_statistics"] {
+            assert!(policy.locks(pref), "{pref} is not locked");
+        }
+        for feature in ["easyprint", "problem_reports"] {
+            assert!(!policy.allows(feature), "{feature} is allowed");
+        }
+        assert_eq!(policy.update_feed_url(), None);
+    }
+
+    #[test]
+    fn agents_and_other_programs_are_never_started() {
+        assert_eq!(solidcraft_ui_egui::agent_chat::agent_start_refused().as_deref(), Some(offline::NO_AGENTS));
+        assert!(offline::refuse_handoff().is_err());
+    }
+
+    #[test]
+    fn the_control_channel_opens_no_port() {
+        let ctx = eframe::egui::Context::default();
+        let started = crate::control_server::start(solidcraft_control::auth::Listen::Default, ctx, Default::default());
+        assert!(started.is_err());
+    }
+
+    #[test]
+    fn downloads_and_the_command_line_bridges_are_refused() {
+        assert!(solidcraft_engine::plugin::github_http::get("https://127.0.0.1:9/").is_err());
+        for args in [
+            &["mcp"][..],
+            &["mcp", "--headless"],
+            &["mcp", "--http", "127.0.0.1:0"],
+            &["bench-assistant"],
+            &["exec", "--connect", "127.0.0.1:9"],
+            &["exec", "--connect=127.0.0.1:9"],
+        ] {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            assert_eq!(solidcraft_cli::refuse_online(&args).err().as_deref(), Some(offline::NO_AGENTS), "{args:?}");
+        }
+        assert!(solidcraft_cli::refuse_online(&["snapshot".into(), "a.solidcraft".into()]).is_ok());
     }
 }
 

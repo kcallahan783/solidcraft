@@ -160,6 +160,10 @@ static APP_PORT: std::sync::Mutex<Option<(u16, String)>> = std::sync::Mutex::new
 /// token file and the discovery file. Stopping it removes both files again.
 pub fn start(listen_on: auth::Listen, ctx: egui::Context, wake: Wake) -> Result<control_switch::Started, control_switch::StartError> {
     use control_switch::StartError;
+    // The offline edition never listens (OFFLINE.md).
+    if solidcraft_engine::offline::HANDOFF_BLOCKED {
+        return Err(StartError::Failed(solidcraft_engine::offline::NO_AGENTS.into()));
+    }
     let (tx, rx) = channel::<ControlRequest>();
     // Every connection must show the token before anything runs (docs/control-protocol.md).
     let Some(token) = APP.env_token().or_else(server::new_token) else {
@@ -217,6 +221,9 @@ pub fn start(listen_on: auth::Listen, ctx: egui::Context, wake: Wake) -> Result<
 /// token file, where the MCP server finds it, so the token never passes through the agent. Its
 /// requests go to `tx`, where the chat's gate reads them; one may wait long for the user's Allow.
 pub fn listen_agent(tx: Sender<ControlRequest>, ctx: egui::Context, wake: &Wake) -> Option<u16> {
+    if solidcraft_engine::offline::HANDOFF_BLOCKED {
+        return None;
+    }
     let Some(token) = server::new_token() else {
         solidcraft_engine::note!("SolidCraft: agent chat endpoint not started: no random token available");
         return None;

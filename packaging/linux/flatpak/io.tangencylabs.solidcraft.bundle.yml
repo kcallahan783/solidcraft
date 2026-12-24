@@ -21,10 +21,7 @@ finish-args:
   - --socket=fallback-x11
   # X11 shared memory (MIT-SHM). Without it the X11 fallback is slow or fails.
   - --share=ipc
-  # Hosted AI providers and agent adapters need network access.
-  - --share=network
-  # Save API keys in the desktop's Secret Service (for example GNOME Keyring or KWallet).
-  - --talk-name=org.freedesktop.secrets
+  # The offline edition asks for no network and no Secret Service access (OFFLINE.md).
   # GPU access for the wgpu viewport (Vulkan, or GL as a fallback).
   - --device=dri
   # Open/Save dialogs go through the file-chooser portal (rfd's xdg-portal backend), so picked
