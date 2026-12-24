@@ -12,6 +12,7 @@ in: no preference, environment variable, old profile or policy file turns them o
   `--connect`.
 - Plugin downloads from GitHub and the workshop. Plugins from a local file still install.
 - EasyPrint uploads, sending to a slicer, opening a file or folder in another program, web links.
+  A link shows its address in the status line instead.
 - The local bridges that other programs connect to for 3D mice and OpenAxis.
 
 The HTTP client, TLS, web browser and keychain crates are not in the build at all.

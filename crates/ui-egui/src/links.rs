@@ -86,6 +86,22 @@ pub fn open(ctx: &egui::Context, url: &str) {
     ctx.open_url(egui::OpenUrl::new_tab(url));
 }
 
+/// Take the links this pass asked the system browser for: the offline edition opens none. The first
+/// address goes to the status line, so it can be typed in elsewhere.
+pub fn refuse_opened(app: &mut SolveApp, ctx: &egui::Context) {
+    let mut refused = None;
+    ctx.output_mut(|o| {
+        o.commands.retain(|command| {
+            let egui::OutputCommand::OpenUrl(open) = command else { return true };
+            refused.get_or_insert_with(|| open.url.chars().take(120).collect::<String>());
+            false
+        });
+    });
+    if let Some(url) = refused {
+        app.set_localized_status(tr!("links.offline_refused", url = &url), true);
+    }
+}
+
 /// Open the link `id`; false for an id that is not in [`LINKS`].
 pub fn run(ctx: &egui::Context, id: &str) -> bool {
     by_id(id).map(|l| open(ctx, l.url)).is_some()
@@ -140,6 +156,22 @@ mod tests {
         let mut out = ctx.end_pass();
         out.textures_delta.clear();
         assert!(out.platform_output.commands.iter().all(|c| !matches!(c, egui::OutputCommand::OpenUrl(_))));
+    }
+
+    #[test]
+    fn the_offline_edition_opens_no_link_and_shows_its_address() {
+        crate::i18n::install();
+        let ctx = egui::Context::default();
+        let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        ctx.begin_pass(egui::RawInput::default());
+        open(&ctx, DISCORD_URL);
+        ctx.copy_text("kept".into());
+        refuse_opened(&mut app, &ctx);
+        let mut out = ctx.end_pass();
+        out.textures_delta.clear();
+        let commands = &out.platform_output.commands;
+        assert!(commands.iter().all(|c| matches!(c, egui::OutputCommand::CopyText(_))) && !commands.is_empty(), "only the link is taken");
+        assert!(app.status.as_ref().is_some_and(|(text, _, _)| text.contains(DISCORD_URL)));
     }
 
     #[test]
