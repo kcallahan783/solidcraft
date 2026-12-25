@@ -1438,10 +1438,6 @@ fn services(cc: &eframe::CreationContext<'_>, native_window: Option<&winit::wind
         reduce_transparency: Some(desktop_transparency::cached(&cc.egui_ctx)),
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         reduce_transparency: None,
-        // The offline edition has no HTTP client, no keychain access and no hand-off to another
-        // program (OFFLINE.md): these stay empty whatever a preference or a profile asks for.
-        http_get: None,
-        http_download: None,
         // Already an installed app: only the browser build offers to install.
         install_app: None,
         persist_design: None,
@@ -1450,19 +1446,12 @@ fn services(cc: &eframe::CreationContext<'_>, native_window: Option<&winit::wind
         can_restore: None,
         restore_file: None,
         download_design: None,
-        easyprint_upload: None,
         browser_files: None,
-        agent_http: None,
-        agent_http_stream: None,
-        secrets: None,
-        tickets_http: None,
-        #[cfg(feature = "usage-stats")]
-        usage_http: None,
-        ticket_secrets: None,
-        show_in_folder: None,
         open_path: Some(Box::new(|_| solidcraft_engine::offline::refuse_handoff())),
-        open_bytes: None,
-        workshop_get: None,
+        // The offline edition has no HTTP client, no keychain access and no hand-off to another
+        // program (OFFLINE.md): those services stay empty, the default, whatever a preference or a
+        // profile asks for and whichever features the other crates of a build turn on.
+        ..Default::default()
     }
 }
 
