@@ -1411,20 +1411,18 @@ mod tests {
         (app, seen, params)
     }
 
+    /// The status says that the offline edition handed the file to no program, and nothing ran.
     #[cfg(unix)]
-    fn sent(seen: &std::path::Path) -> usize {
-        for _ in 0..100 {
-            if seen.exists() && std::fs::metadata(seen).map(|m| m.len() > 0).unwrap_or(false) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(30));
-        }
-        std::fs::read_to_string(seen).map(|t| t.lines().count()).unwrap_or(0)
+    fn assert_refused(app: &SolveApp, seen: &std::path::Path) -> String {
+        let (message, _, error) = app.status.clone().unwrap();
+        assert!(error && message.contains("offline edition"), "{message:?}");
+        assert!(!seen.exists(), "the program was started");
+        message
     }
 
     #[cfg(unix)]
     #[test]
-    fn the_menu_entries_always_ask_and_a_script_with_a_slicer_does_not() {
+    fn the_menu_entries_always_ask_and_a_script_with_a_slicer_is_refused() {
         let (mut app, seen, mut params) = app_with_fake_slicer("ask");
         app.services.pick_program = Some(Box::new(|_| Box::pin(async { None })));
         app.run("select.set", json!({"items": [{"type": "body", "name": "Part"}]})).unwrap();
@@ -1439,9 +1437,12 @@ mod tests {
         // A script names the slicer: no dialog, the file goes.
         app.dialog = None;
         params["wait"] = json!("no");
-        app.run("file.send_to_slicer", params).unwrap();
+        let result = app.run("file.send_to_slicer", params).unwrap();
         assert!(app.dialog.is_none());
-        assert_eq!(sent(&seen), 1);
+        // The offline edition writes the file and starts nothing.
+        assert!(result["slicer_error"].as_str().is_some_and(|e| e.contains("offline edition")), "{result}");
+        assert!(result.get("slicer").is_none() && !seen.exists(), "{result}");
+        assert!(std::path::Path::new(result["path"].as_str().unwrap()).is_file(), "{result}");
         let _ = std::fs::remove_dir_all(seen.parent().unwrap());
         solidcraft_engine::slicers::set_chosen_programs(&[]);
     }
@@ -1496,7 +1497,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_started_slicer_is_waited_for_and_then_sent_the_file_once() {
+    fn a_started_slicer_is_waited_for_and_then_not_sent_the_file() {
         let ctx = egui::Context::default();
         let (mut app, seen, params) = app_with_fake_slicer("ready");
         // Ready on the third look; a second click while it waits starts and sends nothing.
@@ -1525,8 +1526,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(app.slicer_wait.is_none());
-        assert_eq!(sent(&seen), 1, "one send");
-        assert!(app.status.as_ref().is_some_and(|(_, _, error)| !*error), "{:?}", app.status);
+        assert_refused(&app, &seen);
         let _ = std::fs::remove_dir_all(seen.parent().unwrap());
         solidcraft_engine::slicers::set_chosen_programs(&[]);
     }
@@ -1543,7 +1543,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_file_that_was_written_is_sent_whatever_happens_to_the_design_meanwhile() {
+    fn the_file_that_was_written_is_kept_when_the_send_is_refused() {
         let ctx = egui::Context::default();
         let (mut app, seen, params) = app_with_fake_slicer("same-file");
         let dir = seen.parent().unwrap().to_path_buf();
@@ -1564,21 +1564,20 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert_eq!(sent(&seen), 1);
-        assert_eq!(std::fs::read_to_string(&seen).unwrap().trim(), file.to_string_lossy(), "the file already written");
+        let message = assert_refused(&app, &seen);
+        assert!(message.contains(&*file.to_string_lossy()), "says where the file is: {message}");
         assert_eq!(std::fs::read(&file).unwrap(), b"as exported", "not written again");
         assert_eq!(app.session.revision, revision, "no command ran for the send");
         let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
-        assert_eq!(names, ["fake-slicer", "part.3mf", "seen"], "no second file");
-        assert!(app.status.as_ref().is_some_and(|(m, _, error)| !*error && m.contains("Sent")), "{:?}", app.status);
+        assert_eq!(names, ["fake-slicer", "part.3mf"], "no second file");
         let _ = std::fs::remove_dir_all(dir);
         solidcraft_engine::slicers::set_chosen_programs(&[]);
     }
 
     #[cfg(unix)]
     #[test]
-    fn the_launcher_gets_the_flag_on_a_send_and_after_a_start_even_when_the_preference_is_off() {
+    fn the_launcher_is_started_by_neither_a_send_nor_a_finished_wait() {
         use std::os::unix::fs::PermissionsExt;
         let ctx = egui::Context::default();
         let dir = std::env::temp_dir().join(format!("solidcraft-slicer-flag-{}", std::process::id()));
@@ -1594,11 +1593,9 @@ mod tests {
         let spec = script.to_string_lossy().into_owned();
         app.preferences.custom_slicers = vec![spec.clone()];
         app.preferences.slicer_single_instance = false;
-        // A normal send with the preference off: this launcher still gets the flag, it can't hand a file over without.
-        app.run("file.send_to_slicer", json!({"slicer": spec, "bodies": ["Part"], "wait": "no", "single_instance": false})).unwrap();
-        assert_eq!(sent(&seen), 1);
-        assert!(std::fs::read_to_string(&seen).unwrap().starts_with("--single-instance "), "{:?}", std::fs::read_to_string(&seen));
-        // The send that follows a start: the flag, preference or not.
+        let result = app.run("file.send_to_slicer", json!({"slicer": spec, "bodies": ["Part"], "wait": "no", "single_instance": false})).unwrap();
+        assert!(result["slicer_error"].as_str().is_some_and(|e| e.contains("offline edition")), "{result}");
+        // The send that follows a start.
         let slicer = slicers::custom(&spec).unwrap();
         assert!(slicer.waits_for_ready().is_some());
         let done = spawn_wait(|_| true, std::time::Duration::from_secs(5), std::time::Duration::from_millis(5));
@@ -1610,15 +1607,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        for _ in 0..100 {
-            if std::fs::read_to_string(&seen).map(|t| t.lines().count()).unwrap_or(0) >= 2 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(30));
-        }
-        assert_eq!(sent(&seen), 2);
-        let second = std::fs::read_to_string(&seen).unwrap().lines().nth(1).unwrap().to_string();
-        assert_eq!(second, "--single-instance /tmp/part.3mf");
+        assert_refused(&app, &seen);
         let _ = std::fs::remove_dir_all(dir);
         solidcraft_engine::slicers::set_chosen_programs(&[]);
     }
@@ -2117,7 +2106,7 @@ mod tests {
     }
 
     /// Send, as the Send to Slicer window runs it, writes the file under the preference's name
-    /// and hands that file to the slicer.
+    /// and says where it is; the offline edition hands it to nothing.
     #[cfg(unix)]
     #[test]
     fn send_writes_the_file_under_the_name_the_preference_makes() {
@@ -2125,9 +2114,9 @@ mod tests {
         app.session.doc_mut().name = "Bracket".into();
         app.preferences.slicer_file_name = "{design}-{body}".into();
         send_to_slicer(&mut app, params);
-        assert_eq!(sent(&seen), 1);
-        let file = std::path::PathBuf::from(std::fs::read_to_string(&seen).unwrap().trim());
-        assert_eq!(file.file_name().unwrap(), "Bracket-Part.3mf");
+        let message = assert_refused(&app, &seen);
+        let file = message.split_once(" saved at ").map(|(_, path)| std::path::PathBuf::from(path)).unwrap();
+        assert_eq!(file.file_name().unwrap(), "Bracket-Part.3mf", "{message}");
         assert!(std::fs::read(&file).unwrap().starts_with(b"PK"), "the file is written");
         let _ = std::fs::remove_file(&file);
         let _ = std::fs::remove_dir_all(seen.parent().unwrap());
@@ -2423,11 +2412,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Running the command from the app starts what the user added in the preferences, and nothing
-    /// else; the reply names the command that was started.
+    /// The command writes the file for an app the user added in the preferences, but the offline
+    /// edition starts not even that one; the reply says so.
     #[cfg(unix)]
     #[test]
-    fn the_app_runs_send_to_app_only_for_what_the_user_added() {
+    fn send_to_app_starts_not_even_what_the_user_added() {
         let (dir, program) = script("run");
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
         app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Part"})).unwrap();
@@ -2436,9 +2425,10 @@ mod tests {
         app.preferences.app_targets =
             vec![solidcraft_engine::apps::AppTarget { id: "viewer".into(), name: "Viewer".into(), program, ..Default::default() }];
         // The list of apps is process-wide and every command sets it: another test may reset it first.
-        let sent = (0..200).find_map(|_| app.run("file.send_to_app", params.clone()).ok()).expect("the added app is started");
-        assert_eq!((sent["app"].as_str(), sent["exit_code"].as_i64()), (Some("Viewer"), Some(0)), "{sent}");
-        assert_eq!(sent["command"].as_array().and_then(|c| c.last()), Some(&sent["path"]));
+        let sent = (0..200).find_map(|_| app.run("file.send_to_app", params.clone()).ok()).expect("the added app is known");
+        assert!(sent["app_error"].as_str().is_some_and(|e| e.contains("offline edition")), "{sent}");
+        assert!(["app", "pid", "exit_code"].iter().all(|k| sent.get(k).is_none()), "{sent}");
+        assert!(std::path::Path::new(sent["path"].as_str().unwrap()).is_file(), "{sent}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

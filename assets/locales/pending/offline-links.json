@@ -1,3 +1,10 @@
 {
-  "en": { "links.offline_refused": "Not opened: this offline edition does not start a web browser. The address is {url}" }
+  "en": { "links.offline_refused": "Not opened: this offline edition does not start a web browser. The address is {url}" },
+  "ar": { "links.offline_refused": "لم يُفتح الرابط: هذا الإصدار غير المتصل بالإنترنت لا يشغّل متصفح ويب. العنوان هو {url}" },
+  "de": { "links.offline_refused": "Nicht geöffnet: Diese Offline-Ausgabe startet keinen Webbrowser. Die Adresse lautet {url}" },
+  "he": { "links.offline_refused": "הקישור לא נפתח: מהדורה לא מקוונת זו אינה מפעילה דפדפן אינטרנט. הכתובת היא {url}" },
+  "ja": { "links.offline_refused": "開きませんでした: このオフライン版は Web ブラウザーを起動しません。アドレスは {url} です" },
+  "ko": { "links.offline_refused": "열지 않았습니다: 이 오프라인 버전은 웹 브라우저를 시작하지 않습니다. 주소는 {url}입니다" },
+  "vi": { "links.offline_refused": "Chưa mở liên kết: phiên bản ngoại tuyến này không khởi động trình duyệt web. Địa chỉ là {url}" },
+  "zh": { "links.offline_refused": "未打开：此离线版本不会启动网页浏览器。地址为 {url}" }
 }

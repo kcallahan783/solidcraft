@@ -2319,7 +2319,8 @@ mod tests {
         let linux = Policy::from_json(include_str!(concat!(env!("OUT_DIR"), "/package-inputs/packaging/linux/policies/policy.json")));
         assert_eq!(linux.locked(), ["check_updates", "usage_statistics"]);
         assert_eq!(linux.organization(), Some("Example Corp"));
-        assert_eq!(linux.update_feed_url(), Some("https://updates.example.org/solidcraft/latest.json"));
+        assert_eq!(linux.mandatory.update_feed_url.as_deref(), Some("https://updates.example.org/solidcraft/latest.json"));
+        assert_eq!(linux.update_feed_url(), None, "the template turns update checks off, so no feed is asked");
         let admx = include_str!(concat!(env!("OUT_DIR"), "/package-inputs/packaging/windows/policies/solidcraft.admx"));
         let mobileconfig = include_str!(concat!(env!("OUT_DIR"), "/package-inputs/packaging/macos/policies/solidcraft.mobileconfig"));
         for name in [CHECK_FOR_UPDATES, USAGE_STATISTICS, UPDATE_CHECK_INTERVAL, ORGANIZATION_NAME, UPDATE_FEED_URL] {
