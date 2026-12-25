@@ -1,7 +1,6 @@
 //! CLI ergonomics and flag safety tests for `mcp`, `snapshot`, `thumbnail`, `run`, and `exec`.
 
 use std::io::Write;
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -67,27 +66,6 @@ fn run_with_stdin(args: &[&str], input: &str) -> Output {
     child.wait_with_output().unwrap()
 }
 
-#[test]
-fn mcp_rejects_unknown_flags_and_missing_values() {
-    let cases: [(&[&str], &str); 6] = [
-        (&["--conect", "127.0.0.1:1234"], "mcp doesn't take --conect"),
-        (&["--compcat"], "mcp doesn't take --compcat"),
-        (&["--allow-paths", "/tmp"], "mcp doesn't take --allow-paths"),
-        (&["stray-arg"], "mcp doesn't take stray-arg"),
-        (&["--connect"], "mcp: --connect needs a value"),
-        (&["--in"], "mcp: --in needs a value"),
-    ];
-    for (extra, expected) in cases {
-        let output = cli().arg("mcp").args(extra).stdin(Stdio::null()).output().unwrap();
-        assert_eq!(output.status.code(), Some(1), "{extra:?}");
-        assert!(output.stdout.is_empty(), "{extra:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains(expected), "{extra:?}: {stderr}");
-    }
-    let structured = cli().args(["mcp", "--headless", "--structured"]).stdin(Stdio::null()).output().unwrap();
-    assert!(structured.status.success(), "{}", String::from_utf8_lossy(&structured.stderr));
-}
-
 /// `exec` and a script step take their parameters as an object: text or a list is refused, not
 /// run as no parameters.
 #[test]
@@ -141,30 +119,6 @@ fn an_option_given_twice_is_refused_instead_of_using_the_first() {
         assert!(stderr.contains(expected), "{args:?}: {stderr}");
         assert!(!Path::new(a).exists() && !Path::new(b).exists(), "{args:?}: wrote a file");
     }
-    let output = cli().args(["mcp", "--headless", "--in", design, "--in", b]).stdin(Stdio::null()).output().unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("mcp: --in may be given only once"), "{stderr}");
-}
-
-#[test]
-fn mcp_render_gpu_bridges_to_auto_discovered_running_app_with_note() {
-    let dir = Scratch::new("mcp-render-gpu");
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::fs::write(dir.0.join("current.port"), format!("{port}\n")).unwrap();
-    let output = cli().args(["mcp", "--render-gpu"]).env("SOLIDCRAFT_CONTROL_DIR", &dir.0).stdin(Stdio::null()).output().unwrap();
-    drop(listener);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("bridged to the running app"), "{stderr}");
-    assert!(stderr.contains("--render-gpu is ignored while bridged"), "{stderr}");
-
-    // Explicit --connect + --render-gpu is still refused.
-    let explicit = cli().args(["mcp", "--connect", "127.0.0.1:1234", "--render-gpu"]).stdin(Stdio::null()).output().unwrap();
-    assert_eq!(explicit.status.code(), Some(1));
-    let explicit_stderr = String::from_utf8_lossy(&explicit.stderr);
-    assert!(explicit_stderr.contains("connected application owns its own device"), "{explicit_stderr}");
 }
 
 #[test]

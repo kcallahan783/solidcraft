@@ -25,6 +25,8 @@
 
 ![SolidCraft modelling a Raspberry Pi 4 case from an empty design, then one height change in Parameters that rebuilds everything](docs/screenshots/demo.gif)
 
+> **Offline edition.** This fork makes no network connections and never updates itself: see [OFFLINE.md](OFFLINE.md). The downloads and online features described below are upstream's.
+
 ## Download
 
 - **Windows:** the [installer](https://github.com/tangency-labs/solidcraft/releases/latest/download/solidcraft-windows-x64.msi).

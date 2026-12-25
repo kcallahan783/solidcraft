@@ -7,3 +7,8 @@ xtask = "run --package xtask --"
 # several app states on their stack overflow and end the whole binary. A value set in the
 # environment wins.
 RUST_MIN_STACK = "8388608"
+
+# Cargo resolves from what is already on this computer. A connected staging machine lifts this for
+# one command with CARGO_NET_OFFLINE=false (OFFLINE.md).
+[net]
+offline = true

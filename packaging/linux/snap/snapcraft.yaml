@@ -56,10 +56,7 @@ apps:
       # also work through the desktop file-chooser portal.
       - home
       - removable-media
-      # Opening links (Create Issue, documentation); the optional --control server listens
-      # on 127.0.0.1 for agents and tests.
-      - network
-      - network-bind
+      # The offline edition asks for no network access (OFFLINE.md).
   # solidcraft:// links (a Workshop page's Open in SolidCraft button): the same app, started by
   # the hidden handler entry (`Exec=solidcraft --open-url %u`, which snapd points at this app),
   # so the visible entry above opens files as it always has.
@@ -70,7 +67,7 @@ apps:
     plugs: *app-plugs
   cli:
     command: usr/bin/solidcraft-cli
-    plugs: [home, removable-media, network, network-bind]
+    plugs: [home, removable-media]
 
 parts:
   solidcraft:
